@@ -1,0 +1,361 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# =========================================
+# MALIWINE INSTALLER
+# =========================================
+
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+RED='\033[0;31m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+clear
+echo -e "${CYAN}${BOLD}"
+echo "  ╔═══════════════════════════════════╗"
+echo "  ║        🎮  M A L I W I N E        ║"
+echo "  ║   Windows no Mali/MediaTek ARM    ║"
+echo "  ╠═══════════════════════════════════╣"
+echo "  ║                                   ║"
+echo "  ║  Escolha o tipo de instalação:    ║"
+echo "  ║                                   ║"
+echo "  ║  1) ⚡ BETA     (mínimo ~500MB)   ║"
+echo "  ║  2) 📦 NORMAL   (médio  ~1.5GB)   ║"
+echo "  ║  3) 💎 COMPLETO (tudo   ~3GB)     ║"
+echo "  ║                                   ║"
+echo "  ║  0) ❌ Sair                       ║"
+echo "  ║                                   ║"
+echo "  ╚═══════════════════════════════════╝"
+echo -e "${NC}"
+
+read -p "  Escolha: " TIPO
+
+[ "$TIPO" = "0" ] && exit 0
+
+# ─── PASSO 1: Base comum para todas as versões ───────────────
+instalar_base() {
+    echo -e "${GREEN}[1/4] Atualizando Termux...${NC}"
+    pkg update -y && pkg upgrade -y 2>/dev/null | tail -3
+
+    echo -e "${GREEN}[2/4] Instalando dependências base...${NC}"
+    pkg install -y \
+        proot-distro \
+        x11-repo \
+        pulseaudio \
+        wget \
+        termux-x11-nightly 2>/dev/null | tail -3
+
+    echo -e "${GREEN}[3/4] Instalando Ubuntu (container)...${NC}"
+    if proot-distro list | grep -q "ubuntu.*installed"; then
+        echo "  Ubuntu já instalado, pulando..."
+    else
+        proot-distro install ubuntu
+    fi
+
+    echo -e "${GREEN}[4/4] Atualizando Ubuntu...${NC}"
+    proot-distro login ubuntu -- bash -c "
+        export DEBIAN_FRONTEND=noninteractive
+        apt update -qq && apt upgrade -y -qq
+        dpkg --add-architecture i386
+        apt update -qq
+    "
+}
+
+# ─── INSTALAÇÃO BETA ─────────────────────────────────────────
+instalar_beta() {
+    echo -e "${CYAN}${BOLD}⚡ Instalando versão BETA (mínima)...${NC}"
+    instalar_base
+
+    echo -e "${GREEN}Instalando Wine mínimo...${NC}"
+    proot-distro login ubuntu -- bash -c "
+        export DEBIAN_FRONTEND=noninteractive
+        apt install -y --no-install-recommends \
+            wine \
+            wine64 \
+            wine32 \
+            libwine \
+            libwine:i386 \
+            cabextract 2>/dev/null | tail -5
+
+        export WINEPREFIX=/root/.wine
+        export WINEARCH=win64
+        export DISPLAY=:0
+        wineboot --init 2>/dev/null || true
+    "
+}
+
+# ─── INSTALAÇÃO NORMAL ───────────────────────────────────────
+instalar_normal() {
+    echo -e "${CYAN}${BOLD}📦 Instalando versão NORMAL...${NC}"
+    instalar_base
+
+    echo -e "${GREEN}Instalando Wine + componentes comuns...${NC}"
+    proot-distro login ubuntu -- bash -c "
+        export DEBIAN_FRONTEND=noninteractive
+        apt install -y --no-install-recommends \
+            wine \
+            wine64 \
+            wine32 \
+            libwine \
+            libwine:i386 \
+            winetricks \
+            cabextract \
+            wget \
+            xvfb 2>/dev/null | tail -5
+
+        export WINEPREFIX=/root/.wine
+        export WINEARCH=win64
+        export DISPLAY=:0
+        wineboot --init 2>/dev/null || true
+
+        echo 'Instalando componentes Windows essenciais...'
+        winetricks -q corefonts vcrun2019 d3dx9 2>/dev/null || true
+    "
+}
+
+# ─── INSTALAÇÃO COMPLETA ─────────────────────────────────────
+instalar_completo() {
+    echo -e "${CYAN}${BOLD}💎 Instalando versão COMPLETA...${NC}"
+    instalar_base
+
+    echo -e "${GREEN}Instalando Wine + TODOS os componentes...${NC}"
+    proot-distro login ubuntu -- bash -c "
+        export DEBIAN_FRONTEND=noninteractive
+        apt install -y \
+            wine \
+            wine64 \
+            wine32 \
+            libwine \
+            libwine:i386 \
+            winetricks \
+            cabextract \
+            wget \
+            xvfb \
+            libgstreamer1.0-0 \
+            libgstreamer-plugins-base1.0-0 \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            mesa-utils 2>/dev/null | tail -5
+
+        export WINEPREFIX=/root/.wine
+        export WINEARCH=win64
+        export DISPLAY=:0
+        wineboot --init 2>/dev/null || true
+
+        echo 'Instalando componentes Windows completos...'
+        winetricks -q \
+            corefonts \
+            vcrun2019 \
+            vcrun2022 \
+            d3dx9 \
+            d3dx11_43 \
+            dotnet48 \
+            xna40 \
+            physx 2>/dev/null || true
+    "
+}
+
+# ─── CRIAR MENU PRINCIPAL (maliwine) ─────────────────────────
+criar_menu() {
+    mkdir -p "$HOME/maliwine"
+
+    cat > "$HOME/maliwine/maliwine.sh" << 'MENUEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+RED='\033[0;31m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+iniciar_x11() {
+    pkill -f termux-x11 2>/dev/null || true
+    pkill -f pulseaudio 2>/dev/null || true
+    sleep 1
+    pulseaudio --start \
+        --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" \
+        --exit-idle-time=-1 2>/dev/null || true
+    termux-x11 :0 -ac &
+    sleep 2
+    echo -e "${YELLOW}📱 Abra o app TERMUX-X11 agora!${NC}"
+    sleep 1
+}
+
+rodar_wine() {
+    proot-distro login ubuntu -- bash -c "
+        export DISPLAY=:0
+        export PULSE_SERVER=tcp:127.0.0.1
+        export WINEPREFIX=/root/.wine
+        export WINEARCH=win64
+        export GALLIUM_DRIVER=zink
+        export MESA_LOADER_DRIVER_OVERRIDE=zink
+        export LIBGL_ALWAYS_SOFTWARE=1
+        $1
+    "
+}
+
+entrar_container() {
+    # Entra no Ubuntu como se fosse um PC Windows
+    # O usuário instala o que quiser de dentro
+    clear
+    echo -e "${GREEN}╔══════════════════════════════════════╗${NC}"
+    echo -e "${GREEN}║   🖥️  ENTRANDO NO CONTAINER WINDOWS  ║${NC}"
+    echo -e "${GREEN}║                                      ║${NC}"
+    echo -e "${GREEN}║  Você está dentro do Ubuntu+Wine     ║${NC}"
+    echo -e "${GREEN}║                                      ║${NC}"
+    echo -e "${GREEN}║  Comandos úteis:                     ║${NC}"
+    echo -e "${GREEN}║  wine programa.exe  → roda programa  ║${NC}"
+    echo -e "${GREEN}║  wine explorer      → abre explorer  ║${NC}"
+    echo -e "${GREEN}║  winetricks         → componentes    ║${NC}"
+    echo -e "${GREEN}║  exit               → sair           ║${NC}"
+    echo -e "${GREEN}╚══════════════════════════════════════╝${NC}"
+    echo ""
+    iniciar_x11
+    proot-distro login ubuntu -- bash -c "
+        export DISPLAY=:0
+        export PULSE_SERVER=tcp:127.0.0.1
+        export WINEPREFIX=/root/.wine
+        export WINEARCH=win64
+        export GALLIUM_DRIVER=zink
+        export MESA_LOADER_DRIVER_OVERRIDE=zink
+        export LIBGL_ALWAYS_SOFTWARE=1
+        export PS1='[MaliWine] \w \$ '
+        bash
+    "
+}
+
+instalar_exe_sdcard() {
+    clear
+    echo -e "${CYAN}╔══════════════════════════════════╗${NC}"
+    echo -e "${CYAN}║   📦 INSTALAR .EXE DO SDCARD     ║${NC}"
+    echo -e "${CYAN}╚══════════════════════════════════╝${NC}"
+    echo ""
+    echo "Arquivos .exe encontrados:"
+    echo "──────────────────────────"
+    find /sdcard -name "*.exe" 2>/dev/null | head -20
+    echo ""
+    read -p "Cole o caminho completo do .exe: " exe_path
+
+    if [ -f "$exe_path" ]; then
+        echo -e "${GREEN}▶ Rodando: $(basename $exe_path)${NC}"
+        iniciar_x11
+        # Monta o sdcard dentro do container e roda
+        proot-distro login ubuntu \
+            --bind /sdcard:/sdcard -- bash -c "
+            export DISPLAY=:0
+            export PULSE_SERVER=tcp:127.0.0.1
+            export WINEPREFIX=/root/.wine
+            export WINEARCH=win64
+            export GALLIUM_DRIVER=zink
+            export LIBGL_ALWAYS_SOFTWARE=1
+            wine '$exe_path'
+        "
+    else
+        echo -e "${RED}❌ Arquivo não encontrado!${NC}"
+        sleep 2
+    fi
+}
+
+while true; do
+    clear
+    echo ""
+    echo -e "${CYAN}${BOLD}  ╔═══════════════════════════════════╗${NC}"
+    echo -e "${CYAN}${BOLD}  ║        🎮  M A L I W I N E        ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║   Windows no Mali/MediaTek ARM    ║${NC}"
+    echo -e "${CYAN}${BOLD}  ╠═══════════════════════════════════╣${NC}"
+    echo -e "${CYAN}${BOLD}  ║                                   ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║  1) 🖥️  Abrir Windows Explorer    ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║  2) 📦  Instalar .exe do sdcard   ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║  3) 🐧  Entrar no container       ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║         (instalar por dentro)     ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║  4) 🔧  Instalar componentes      ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║  5) ⚙️   Configurações Wine        ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║  0) ❌  Sair                      ║${NC}"
+    echo -e "${CYAN}${BOLD}  ║                                   ║${NC}"
+    echo -e "${CYAN}${BOLD}  ╚═══════════════════════════════════╝${NC}"
+    echo ""
+    read -p "  Escolha: " op
+
+    case $op in
+        1)
+            iniciar_x11
+            rodar_wine "wine explorer /desktop=MaliWine,1280x720"
+            ;;
+        2)
+            instalar_exe_sdcard
+            ;;
+        3)
+            entrar_container
+            ;;
+        4)
+            clear
+            echo -e "${CYAN}Componentes disponíveis:${NC}"
+            echo "  1) DirectX 9"
+            echo "  2) DirectX 11"
+            echo "  3) Visual C++ 2019"
+            echo "  4) Visual C++ 2022"
+            echo "  5) .NET 4.8"
+            echo "  6) Tudo de uma vez"
+            read -p "Escolha: " comp
+            case $comp in
+                1) c="d3dx9" ;;
+                2) c="d3dx11_43" ;;
+                3) c="vcrun2019" ;;
+                4) c="vcrun2022" ;;
+                5) c="dotnet48" ;;
+                6) c="d3dx9 d3dx11_43 vcrun2019 vcrun2022 dotnet48" ;;
+                *) c="" ;;
+            esac
+            [ -n "$c" ] && proot-distro login ubuntu -- bash -c "
+                export WINEPREFIX=/root/.wine
+                export DISPLAY=:0
+                winetricks -q $c
+            "
+            sleep 2
+            ;;
+        5)
+            iniciar_x11
+            rodar_wine "winecfg"
+            ;;
+        0)
+            pkill -f termux-x11 2>/dev/null || true
+            pkill -f pulseaudio 2>/dev/null || true
+            echo -e "${GREEN}Até mais!${NC}"
+            exit 0
+            ;;
+    esac
+done
+MENUEOF
+
+    chmod +x "$HOME/maliwine/maliwine.sh"
+    ln -sf "$HOME/maliwine/maliwine.sh" "$PREFIX/bin/maliwine"
+}
+
+# ─── EXECUTAR INSTALAÇÃO ESCOLHIDA ───────────────────────────
+case $TIPO in
+    1) instalar_beta ;;
+    2) instalar_normal ;;
+    3) instalar_completo ;;
+    *) echo -e "${RED}Opção inválida!${NC}"; exit 1 ;;
+esac
+
+# ─── CRIAR MENU ──────────────────────────────────────────────
+criar_menu
+
+# ─── FINALIZADO ──────────────────────────────────────────────
+clear
+echo ""
+echo -e "${GREEN}${BOLD}"
+echo "  ╔═══════════════════════════════════╗"
+echo "  ║      ✅ INSTALAÇÃO CONCLUÍDA!     ║"
+echo "  ╠═══════════════════════════════════╣"
+echo "  ║                                   ║"
+echo "  ║  Digite agora:  maliwine          ║"
+echo "  ║                                   ║"
+echo "  ║  No menu, opção 3 = entrar no     ║"
+echo "  ║  container e instalar programas   ║"
+echo "  ║  por dentro como num PC Windows   ║"
+echo "  ║                                   ║"
+echo "  ╚═══════════════════════════════════╝"
+echo -e "${NC}"
